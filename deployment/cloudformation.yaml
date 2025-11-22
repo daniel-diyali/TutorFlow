@@ -1,0 +1,126 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'TutorFlow - Intelligent Tutoring System Infrastructure'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+
+Resources:
+  # DynamoDB Tables
+  StudentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'tutorflow-students-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: student_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: student_id
+          KeyType: HASH
+
+  WorkHistoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'tutorflow-work-history-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: student_id
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: student_id
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+
+  # Lambda Execution Role
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: DynamoDBAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:Query
+                  - dynamodb:UpdateItem
+                Resource:
+                  - !GetAtt StudentsTable.Arn
+                  - !GetAtt WorkHistoryTable.Arn
+        - PolicyName: BedrockAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:ListFoundationModels
+                Resource: '*'
+
+  # API Gateway
+  TutorFlowAPI:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: !Sub 'tutorflow-api-${Environment}'
+      EndpointConfiguration:
+        Types: [REGIONAL]
+
+  # Lambda Functions
+  AnalyzeStepFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub 'tutorflow-analyze-step-${Environment}'
+      Runtime: python3.11
+      Handler: lambda_function.analyze_step
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Code:
+        ZipFile: |
+          def analyze_step(event, context):
+              return {'statusCode': 200, 'body': 'Function created'}
+      Environment:
+        Variables:
+          STUDENTS_TABLE: !Ref StudentsTable
+          WORK_HISTORY_TABLE: !Ref WorkHistoryTable
+
+  TutorFeedbackFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub 'tutorflow-feedback-${Environment}'
+      Runtime: python3.11
+      Handler: lambda_function.get_feedback
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Code:
+        ZipFile: |
+          def get_feedback(event, context):
+              return {'statusCode': 200, 'body': 'Function created'}
+      Environment:
+        Variables:
+          STUDENTS_TABLE: !Ref StudentsTable
+          WORK_HISTORY_TABLE: !Ref WorkHistoryTable
+
+Outputs:
+  StudentsTableName:
+    Value: !Ref StudentsTable
+  WorkHistoryTableName:
+    Value: !Ref WorkHistoryTable
+  APIGatewayURL:
+    Value: !Sub 'https://${TutorFlowAPI}.execute-api.${AWS::Region}.amazonaws.com'
+  LambdaRoleArn:
+    Value: !GetAtt LambdaExecutionRole.Arn
